@@ -35,11 +35,13 @@ table{width:100%;border-collapse:collapse;background:var(--card);border-radius:1
 <table id="tb"><thead><tr><th><input type="checkbox" id="all"></th><th>NOME</th><th style="text-align:right">DIMENSIONE</th><th></th></tr></thead><tbody id="ls"></tbody></table><div id="empty" style="display:none">Cartella vuota</div>
 </main><div id="toast"></div>
 <script>
-const $=s=>document.querySelector(s),K=new URLSearchParams(location.search).get('k')||'';let cwd='/midi',items=[];
-const q=(u,o)=>u+(u.includes('?')?'&':'?')+Object.entries(Object.assign({},o,K?{k:K}:{})).map(([a,b])=>a+'='+encodeURIComponent(b)).join('&');
+const $=s=>document.querySelector(s);let K='',authPrompted=false,cwd='/midi',items=[];
+try{K=sessionStorage.getItem('dgs_token')||''}catch(e){}
+const q=(u,o)=>u+(u.includes('?')?'&':'?')+Object.entries(Object.assign({},o,u==='/fs/get'&&K?{k:K}:{})).map(([a,b])=>a+'='+encodeURIComponent(b)).join('&');
+async function authFetch(u,o={}){const run=()=>fetch(u,{...o,headers:{...(o.headers||{}),'X-DG-Token':K}});let r=await run();if(r.status===401&&!authPrompted){authPrompted=true;const k=prompt('Chiave di accesso del dispositivo:');if(k){K=k;try{sessionStorage.setItem('dgs_token',K)}catch(e){}r=await run()}}if(r.status===503&&!authPrompted){authPrompted=true;toast('Accesso web disabilitato: configura PV_WEB_TOKEN',1)}return r}
 function toast(t,e){const d=$('#toast');d.textContent=t;d.className=e?'err':'';d.style.display='block';clearTimeout(d._t);d._t=setTimeout(()=>d.style.display='none',e?5000:2500)}
 const join=(d,n)=>(d==='/'?'':d)+'/'+n;
-async function post(u,o){const r=await fetch(q(u,o),{method:'POST',headers:{'X-DG':'1'}});let j={};try{j=await r.json()}catch(e){}if(!r.ok||!j.ok)throw new Error(j.error||('errore '+r.status));return j}
+async function post(u,o){const r=await authFetch(q(u,o),{method:'POST',headers:{'X-DG':'1'}});let j={};try{j=await r.json()}catch(e){}if(!r.ok||!j.ok)throw new Error(j.error||('errore '+r.status));return j}
 function size(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';if(n<1073741824)return (n/1048576).toFixed(1)+' MB';return (n/1073741824).toFixed(2)+' GB'}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function crumb(){const c=$('#crumb');c.textContent='';const a=el('a','','SD');a.onclick=()=>go('/');c.append(a);let p='';cwd.split('/').filter(Boolean).forEach(s=>{p+='/'+s;const t=p;c.append(el('span','','/'));const b=el('a','',s);b.onclick=()=>go(t);c.append(b)})}
@@ -51,12 +53,12 @@ function row(f){const tr=el('tr'),p=join(cwd,f.n),e=f.d?'dir':(f.n.split('.').po
  if(!f.d){const d=el('a','btn','Scarica');d.href=q('/fs/get',{path:p,dl:1});d.download=f.n;t.append(d)}
  const r=el('button','','Rinomina');r.onclick=()=>ren(f,p);t.append(r);const g=el('button','del','Cancella');g.onclick=()=>del([p],f.d?'la cartella "'+f.n+'" con tutto il contenuto':'"'+f.n+'"');t.append(g);tr.append(t);return tr}
 function sel(){const n=document.querySelectorAll('#ls input:checked').length;$('#bDel').style.display=n?'':'none';$('#bDel').textContent='Cancella selezionati ('+n+')'}
-async function load(){crumb();$('#all').checked=false;try{const r=await fetch(q('/fs/list',{path:cwd}));const j=await r.json();if(!r.ok)throw new Error(j.error);items=j.items;items.sort((a,b)=>(b.d-a.d)||a.n.localeCompare(b.n,undefined,{numeric:true,sensitivity:'base'}));const l=$('#ls');l.textContent='';items.forEach(f=>l.append(row(f)));$('#tb').style.display=items.length?'':'none';$('#empty').style.display=items.length?'none':'';sel()}catch(e){toast(e.message||'SD non disponibile',1)}}
+async function load(){crumb();$('#all').checked=false;try{const r=await authFetch(q('/fs/list',{path:cwd}));if(!r.ok)throw new Error('errore '+r.status);const j=await r.json();items=j.items;items.sort((a,b)=>(b.d-a.d)||a.n.localeCompare(b.n,undefined,{numeric:true,sensitivity:'base'}));const l=$('#ls');l.textContent='';items.forEach(f=>l.append(row(f)));$('#tb').style.display=items.length?'':'none';$('#empty').style.display=items.length?'none':'';sel()}catch(e){toast(e.message||'SD non disponibile',1)}}
 function go(p){cwd=p;history.replaceState(null,'','#'+encodeURI(p));load()}
-async function space(){try{const j=await (await fetch(q('/fs/info',{}))).json();if(j.total)$('#space').textContent='Libero '+size(j.free)+' di '+size(j.total)}catch(e){}}
+async function space(){try{const j=await (await authFetch(q('/fs/info',{}))).json();if(j.total)$('#space').textContent='Libero '+size(j.free)+' di '+size(j.total)}catch(e){}}
 async function del(ps,t){if(!confirm('Cancellare '+t+'?\nNon si puo\' annullare.'))return;try{for(const p of ps)await post('/fs/del',{path:p});toast('Cancellato');load();space()}catch(e){toast(e.message,1);load()}}
 async function ren(f,p){const v=prompt('Nuovo nome, oppure percorso completo per spostare (es. /midi/brano.mid):',f.n);if(!v||v===f.n)return;const to=v.startsWith('/')?v:join(cwd,v);try{await post('/fs/mv',{from:p,to});toast('Fatto');load()}catch(e){toast(e.message,1)}}
-function upOne(f){return new Promise(ok=>{const d=el('div','',f.name),b=el('progress');b.max=100;b.value=0;d.append(b);$('#jobs').append(d);const x=new XMLHttpRequest(),t=Date.now();x.open('POST',q('/fs/up',{dir:cwd}));x.setRequestHeader('X-DG','1');
+function upOne(f){return new Promise(ok=>{const d=el('div','',f.name),b=el('progress');b.max=100;b.value=0;d.append(b);$('#jobs').append(d);const x=new XMLHttpRequest(),t=Date.now();x.open('POST',q('/fs/up',{dir:cwd}));x.setRequestHeader('X-DG','1');x.setRequestHeader('X-DG-Token',K);
  x.upload.onprogress=e=>{if(e.lengthComputable){b.value=100*e.loaded/e.total;const s=(Date.now()-t)/1000;if(s>.5)d.firstChild.textContent=f.name+' - '+size(e.loaded/s|0)+'/s'}};
  const end=(m)=>{d.remove();if(m)toast(f.name+': '+m,1);ok()};x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}end(x.status===200&&j.ok?'':(j.error||'errore '+x.status))};x.onerror=()=>end('collegamento interrotto');
  const fd=new FormData();fd.append('file',f,f.name);x.send(fd)})}
@@ -70,27 +72,14 @@ if(location.hash.length>1)cwd=decodeURI(location.hash.slice(1));load();space();
 </script></body></html>)PVFM";
 
 // ---- percorsi ----
-static const size_t FM_PATH_MAX = 240;
+static const size_t FM_PATH_MAX = pvwebsafe::MAX_PATH_BYTES;
 // "/midi/a.mid" valido? Deve stare dentro la SD: niente "..", niente barre rovesciate o caratteri di controllo
 static bool fmPathOk(const String& p, bool allowRoot) {
-  const size_t n = p.length();
-  if (n == 0 || n > FM_PATH_MAX || p[0] != '/') return false;
-  if (n == 1) return allowRoot;
-  if (p[n - 1] == '/') return false;
-  const char* s = p.c_str();
-  for (size_t i = 0; i < n; ++i) {
-    const unsigned char c = (unsigned char)s[i];
-    if (c < 32 || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
-    if (c == '/' && (i + 1 < n) && s[i + 1] == '/') return false;
-    if (c == '/' && s[i + 1] == '.' && (s[i + 2] == '/' || s[i + 2] == 0 || (s[i + 2] == '.' && (s[i + 3] == '/' || s[i + 3] == 0)))) return false;
-  }
-  return true;
+  return pvwebsafe::pathAllowed(p.c_str(), p.length(), allowRoot);
 }
 static void fmFull(char* out, size_t sz, const String& p) { snprintf(out, sz, PV_SD_ROOT "%s", strcmp(p.c_str(), "/") ? p.c_str() : ""); }
 static bool fmWriteOk() {                                    // comandi che scrivono: chiave (se c'e') e intestazione
-  if (needAuth()) return false;
-  if (!gServer.hasHeader("X-DG")) { sendJson(403, "{\"error\":\"richiesta non permessa\"}"); return false; }
-  return true;
+  return !needWrite();
 }
 static bool fmSdOk() { if (pvsd::ready()) return true; sendJson(503, "{\"error\":\"SD non disponibile\"}"); return false; }
 static void fmReplyErr(const char* what) { char b[96]; snprintf(b, sizeof b, "{\"error\":\"%s\"}", what); sendJson(500, b); }
@@ -113,7 +102,7 @@ static void handleFsList() {
   fmFull(full, sizeof full, p);
   DIR* d = opendir(full);
   if (!d) { sendJson(404, "{\"error\":\"cartella non trovata\"}"); return; }
-  gServer.sendHeader("Cache-Control", "no-store");
+  responseHeaders();
   gServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
   gServer.send(200, "application/json", "");
   gServer.sendContent("{\"items\":[");
@@ -168,7 +157,7 @@ static void handleFsGet() {
   const size_t CH = 16384;
   uint8_t* buf = (uint8_t*)heap_caps_malloc(CH, MALLOC_CAP_SPIRAM);
   if (!buf) { fclose(f); fmReplyErr("memoria insufficiente"); return; }
-  gServer.sendHeader("Cache-Control", "no-store");
+  responseHeaders();
   gServer.sendHeader("X-Content-Type-Options", "nosniff");   // il contenuto del file non si esegue mai come pagina
   if (gServer.hasArg("dl")) gServer.sendHeader("Content-Disposition", "attachment");   // il nome lo mette la pagina (attributo download)
   gServer.setContentLength((size_t)st.st_size);
@@ -199,7 +188,7 @@ static void handleFsUpChunk() {
   if (u.status == UPLOAD_FILE_START) {
     gUpErr[0] = 0;
     if (gUpFile) upAbort(nullptr);                           // il caricamento di prima era rimasto a meta'
-    if (!authed() || !gServer.hasHeader("X-DG")) { strcpy(gUpErr, "richiesta non permessa"); return; }
+    if (!authed() || !writeOk()) { strcpy(gUpErr, "richiesta non permessa"); return; }
     if (!pvsd::ready()) { strcpy(gUpErr, "SD non disponibile"); return; }
     const String dir = gServer.arg("dir");
     String name = u.filename;
@@ -227,6 +216,7 @@ static void handleFsUpChunk() {
   }
 }
 static void handleFsUpDone() {
+  if (!fmWriteOk()) return;
   if (gUpErr[0]) { char b[96]; snprintf(b, sizeof b, "{\"error\":\"%s\"}", gUpErr); sendJson(500, b); return; }
   fmReplyOk();
 }
@@ -279,11 +269,11 @@ static void handleFsMv() {
   if (stat(fb, &st) == 0) { fmReplyErr("esiste gia' un elemento con quel nome"); return; }
   if (rename(fa, fb) == 0) fmReplyOk(); else fmReplyErr("non riesco a rinominare");
 }
-static void handleFiles() { gServer.sendHeader("Cache-Control", "no-store"); gServer.send_P(200, "text/html", PAGE_FILES); }
+static void handleFiles() { if (needHost()) return; responseHeaders(); gServer.send_P(200, "text/html", PAGE_FILES); }
 
 static void fmRoutes() {
-  static const char* hdrs[] = {"X-DG"};
-  gServer.collectHeaders(hdrs, 1);
+  static const char* hdrs[] = {"X-DG", "X-DG-Token", "Origin"};
+  gServer.collectHeaders(hdrs, 3);
   gServer.on("/files", HTTP_GET, handleFiles);
   gServer.on("/fs/list", HTTP_GET, handleFsList);
   gServer.on("/fs/info", HTTP_GET, handleFsInfo);

@@ -30,6 +30,7 @@
 #include <esp_attr.h>
 #include "pv_params.h"
 #include "pv_netlogic.h"
+#include "pv_websafe.h"
 #include "pv_device.h"
 #include "pv_webui.h"
 #if __has_include("wifi_config.h")
@@ -187,9 +188,38 @@ static bool onWifiSysex(const uint8_t* d, size_t n) {
 }
 
 // ---- risposte del server ----
-static bool authed() { return PV_WEB_TOKEN[0] == 0 || gServer.arg("k") == PV_WEB_TOKEN; }
-static bool needAuth() { if (authed()) return false; gServer.send(401, "text/plain", "chiave richiesta"); return true; }
-static void sendJson(int code, const char* body) { gServer.sendHeader("Cache-Control", "no-store"); gServer.sendHeader("Access-Control-Allow-Origin", "*"); gServer.send(code, "application/json", body); }
+static void responseHeaders() {
+  gServer.sendHeader("Cache-Control", "no-store");
+  gServer.sendHeader("X-Content-Type-Options", "nosniff");
+  gServer.sendHeader("Referrer-Policy", "no-referrer");
+  gServer.sendHeader("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+}
+static bool hostOk() { return pvwebsafe::hostAllowed(gServer.hostHeader().c_str(), WiFi.localIP().toString().c_str(), gHostName); }
+static bool needHost() {
+  if (hostOk()) return false;
+  responseHeaders(); gServer.send(403, "text/plain", "host non consentito"); return true;
+}
+static bool authed() {
+  if (!hostOk()) return false;
+  // Gli URL con chiave restano solo per download e audio nativi del browser.
+  const String key = gServer.header("X-DG-Token");
+  if (pvwebsafe::authorized(PV_WEB_TOKEN, key.c_str())) return true;
+  return gServer.uri() == "/fs/get" && pvwebsafe::authorized(PV_WEB_TOKEN, gServer.arg("k").c_str());
+}
+static bool needAuth() {
+  if (needHost()) return true;
+  if (authed()) return false;
+  responseHeaders();
+  gServer.send(PV_WEB_TOKEN[0] ? 401 : 503, "text/plain", PV_WEB_TOKEN[0] ? "chiave richiesta" : "accesso web disabilitato: configura PV_WEB_TOKEN");
+  return true;
+}
+static bool writeOk() { return pvwebsafe::writeAllowed(gServer.method() == HTTP_POST, gServer.header("X-DG").c_str(), gServer.header("Origin").c_str(), gServer.hostHeader().c_str()); }
+static bool needWrite() {
+  if (needAuth()) return true;
+  if (writeOk()) return false;
+  responseHeaders(); gServer.send(403, "text/plain", "richiesta non consentita"); return true;
+}
+static void sendJson(int code, const char* body) { responseHeaders(); gServer.send(code, "application/json", body); }
 
 static void fillStatus(pvnet::NetStatus& s) {
   memset(&s, 0, sizeof s);
@@ -208,11 +238,14 @@ static void fillStatus(pvnet::NetStatus& s) {
   if (gHooks.stats) gHooks.stats(s);
 }
 static void handleApp() {
+  if (needHost()) return;
+  responseHeaders();
   gServer.sendHeader("Cache-Control", "no-store");
   gServer.send_P(200, "text/html", PAGE_APP);                                // send_P: la pagina (30 KB) esce direttamente dalla flash, senza copiarla nella memoria
 }
-static void handleInfo() { gServer.sendHeader("Cache-Control", "no-store"); gServer.send_P(200, "text/html", pvnet::PAGE_HTML); }
+static void handleInfo() { if (needHost()) return; responseHeaders(); gServer.send_P(200, "text/html", pvnet::PAGE_HTML); }
 static void handleStatus() {
+  if (needAuth()) return;
   static pvnet::NetStatus s;
   static char buf[1000];
   fillStatus(s);
@@ -220,6 +253,7 @@ static void handleStatus() {
   if (n < 0) sendJson(500, "{\"error\":\"stato troppo lungo\"}"); else sendJson(200, buf);
 }
 static void handleState() {
+  if (needAuth()) return;
   static pvnet::StateIn s;
   static float v[pv::P_COUNT];
   static char buf[1500];
@@ -234,7 +268,7 @@ static void handleState() {
 }
 // comandi: tutti rispondono {"ok":1} se accettati, 400 se i valori non sono validi, 503 se la coda e' piena
 static void handleSet() {
-  if (needAuth()) return;
+  if (needWrite()) return;
   int id; float v;
   if (!pvnet::parseInt(gServer.arg("p").c_str(), 0, pv::P_COUNT - 1, id) || !pvnet::parseUnit(gServer.arg("v").c_str(), v) || !gHooks.setParam) { sendJson(400, "{\"error\":\"valori non validi\"}"); return; }
   gHooks.setParam(id, v);
@@ -244,15 +278,15 @@ static void pushCmd(pvnet::CmdType t, int a, const char* name) {
   pvnet::Cmd c; memset(&c, 0, sizeof c); c.type = t; c.a = (int16_t)a; if (name) strncpy(c.name, name, sizeof c.name - 1);
   if (gCmdQ.push(c)) sendJson(200, "{\"ok\":1}"); else sendJson(503, "{\"error\":\"occupata\"}");
 }
-static void handleLoad() { if (needAuth()) return; int s; if (!pvnet::parseInt(gServer.arg("slot").c_str(), 1, pvp::MAX_SLOTS, s)) { sendJson(400, "{\"error\":\"slot non valido\"}"); return; } pushCmd(pvnet::CMD_LOAD, s, nullptr); }
+static void handleLoad() { if (needWrite()) return; int s; if (!pvnet::parseInt(gServer.arg("slot").c_str(), 1, pvp::MAX_SLOTS, s)) { sendJson(400, "{\"error\":\"slot non valido\"}"); return; } pushCmd(pvnet::CMD_LOAD, s, nullptr); }
 static void handleSave() {
-  if (needAuth()) return;
+  if (needWrite()) return;
   int s; char nm[20];
   if (!pvnet::parseInt(gServer.arg("slot").c_str(), 1, pvp::MAX_SLOTS, s) || pvnet::sanitizeName(gServer.arg("name").c_str(), nm, sizeof nm) == 0) { sendJson(400, "{\"error\":\"slot o nome non validi\"}"); return; }
   pushCmd(pvnet::CMD_SAVE, s, nm);
 }
-static void handleStep() { if (needAuth()) return; int d; if (!pvnet::parseInt(gServer.arg("d").c_str(), -1, 1, d) || d == 0) { sendJson(400, "{\"error\":\"direzione non valida\"}"); return; } pushCmd(pvnet::CMD_STEP, d, nullptr); }
-static void handleSeq() { if (needAuth()) return; int r; if (!pvnet::parseInt(gServer.arg("run").c_str(), 0, 1, r)) { sendJson(400, "{\"error\":\"valore non valido\"}"); return; } pushCmd(pvnet::CMD_SEQ, r, nullptr); }
+static void handleStep() { if (needWrite()) return; int d; if (!pvnet::parseInt(gServer.arg("d").c_str(), -1, 1, d) || d == 0) { sendJson(400, "{\"error\":\"direzione non valida\"}"); return; } pushCmd(pvnet::CMD_STEP, d, nullptr); }
+static void handleSeq() { if (needWrite()) return; int r; if (!pvnet::parseInt(gServer.arg("run").c_str(), 0, 1, r)) { sendJson(400, "{\"error\":\"valore non valido\"}"); return; } pushCmd(pvnet::CMD_SEQ, r, nullptr); }
 // Ricerca delle reti vicine: parte senza bloccare (WiFi.scanNetworks asincrona) e il ciclo del task ne controlla la fine (pvnet::ScanSm)
 static void scanStartNow() {
   crumb(ST_SCAN);
@@ -338,7 +372,7 @@ static void diagLine(int i, char* out, size_t n) {
   }
 }
 static void handleForget() {
-  if (needAuth()) return;
+  if (needWrite()) return;
   wifiReset();
   sendJson(200, "{\"ok\":1}");
 }
@@ -349,10 +383,10 @@ namespace pvweb {
 
 static void routes() {
   fmRoutes();
-  gServer.on("/", handleApp); gServer.on("/info", handleInfo);
-  gServer.on("/status", handleStatus); gServer.on("/state", handleState);
-  gServer.on("/set", handleSet); gServer.on("/load", handleLoad); gServer.on("/save", handleSave); gServer.on("/step", handleStep); gServer.on("/seq", handleSeq);
-  gServer.on("/forget", handleForget);
+  gServer.on("/", HTTP_GET, handleApp); gServer.on("/info", HTTP_GET, handleInfo);
+  gServer.on("/status", HTTP_GET, handleStatus); gServer.on("/state", HTTP_GET, handleState);
+  gServer.on("/set", HTTP_POST, handleSet); gServer.on("/load", HTTP_POST, handleLoad); gServer.on("/save", HTTP_POST, handleSave); gServer.on("/step", HTTP_POST, handleStep); gServer.on("/seq", HTTP_POST, handleSeq);
+  gServer.on("/forget", HTTP_POST, handleForget);
   gServer.onNotFound([]() { gServer.send(404, "text/plain", "non trovato"); });
 }
 

@@ -116,13 +116,25 @@ function noteName(octPos, noteIdx){ return octPos === 0 ? "OFF" : NOTE[noteIdx] 
 const $ = (s, r) => (r || document).querySelector(s);
 const S = { v: new Array(P.length).fill(0), run: 0, step: -1, slot: 1, name: "", dirty: 0, ok: false };
 const holdUntil = {}; let token = "", sending = false; const dirtyQ = {};
-try { token = localStorage.getItem("dgs_token") || ""; } catch (e) {}
+try { token = sessionStorage.getItem("dgs_token") || ""; } catch (e) {}
+let authPrompted = false;
+async function authFetch(path, options = {}) {
+  const request = () => fetch(path, { ...options, headers: { ...(options.headers || {}), "X-DG-Token": token } });
+  let r = await request();
+  if (r.status === 401 && !authPrompted) {
+    authPrompted = true;
+    const k = prompt("Questo dispositivo chiede una chiave di accesso:");
+    if (k) { token = k; try { sessionStorage.setItem("dgs_token", k); } catch (e) {} r = await request(); }
+  }
+  if (r.status === 503 && !authPrompted) { authPrompted = true; toast("Accesso web disabilitato: configura PV_WEB_TOKEN nel firmware"); }
+  return r;
+}
 function el(tag, cls, txt){ const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
 function toast(t){ const e = $("#toast"); e.textContent = t; e.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = "none", 2600); }
 async function api(path, params){
-  const q = new URLSearchParams(params || {}); if (token) q.set("k", token);
-  const r = await fetch(path + "?" + q.toString(), { method: "POST" });
-  if (r.status === 401) { const k = prompt("Questo dispositivo chiede una chiave di accesso:"); if (k) { token = k; try { localStorage.setItem("dgs_token", k); } catch (e) {} } throw new Error("401"); }
+  const q = new URLSearchParams(params || {});
+  const r = await authFetch(path + "?" + q.toString(), { method: "POST", headers: { "X-DG": "1" } });
+  if (!r.ok) throw new Error(String(r.status));
   return r;
 }
 // ---- invio dei valori: uno alla volta, solo l'ultimo di ciascun parametro ----
@@ -278,7 +290,7 @@ function paintHeader(d){
 async function poll(){
   let next = S.run ? 60 : 160;
   try {
-    const r = await fetch("/state", { cache: "no-store" }); const d = await r.json(); const now = Date.now();
+    const r = await authFetch("/state", { cache: "no-store" }); if (!r.ok) throw new Error(String(r.status)); const d = await r.json(); const now = Date.now();
     for (let i = 0; i < P.length && i < d.v.length; i++) if (!(holdUntil[i] > now) && !(i in dirtyQ)) S.v[i] = d.v[i];
     S.run = d.run; S.step = d.step; S.slot = d.slot; S.name = d.name; S.dirty = d.dirty; S.ok = true;
     const model = typeof d.model === "number" ? d.model : 0; if (model !== builtModel) build(model);   // il pannello del modello scelto sulla scheda (anche se lo si cambia mentre la pagina e' aperta)

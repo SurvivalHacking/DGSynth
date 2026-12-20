@@ -1,0 +1,18 @@
+name: Web security checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: HTTP and FAT path policy checks
+        working-directory: SKETCH/dg_synth/tools
+        run: |
+          set -eu
+          mkdir -p .build
+          g++ -std=c++17 -O0 -g -I.. security_check.cpp -o .build/security_check
+          .build/security_check
+      - name: Web JavaScript checks
+        run: node SKETCH/dg_synth/tools/security_web_check.cjs

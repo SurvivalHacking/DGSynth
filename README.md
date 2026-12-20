@@ -1,3 +1,8 @@
+> **Web security update / Aggiornamento sicurezza web:** web access requires
+> a configured device key for APIs and SD files. An empty key disables access.
+> See [SECURITY.md](SECURITY.md) for setup and plain-HTTP limitations.
+> L'accesso web richiede una chiave per API e file SD; vuota significa accesso disabilitato.
+
 <div align="center">
 
 # DG-SYNTH

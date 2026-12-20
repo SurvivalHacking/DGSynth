@@ -327,7 +327,8 @@ function show(d){
   set("seq",d.sequencer?"in corso":"fermo");set("usb",d.usb_midi?"collegato":"no");set("mem",Math.round(d.memory.heap_free/1024)+" KB + "+Math.round(d.memory.psram_free/1048576*10)/10+" MB");set("up",fmt(d.uptime_s));
   document.getElementById("line").textContent=d.host+".local \u00b7 firmware "+d.fw;
 }
-function poll(){fetch("/status").then(function(r){return r.json()}).then(function(d){show(d);document.getElementById("line").className="sub"}).catch(function(){document.getElementById("line").textContent="nessuna risposta dalla scheda...";document.getElementById("line").className="sub bad"})}
+var statusPrompted=false;
+async function poll(){try{var key='';try{key=sessionStorage.getItem('dgs_token')||''}catch(e){}var run=()=>fetch('/status',{headers:{'X-DG-Token':key}});var r=await run();if(r.status===401&&!statusPrompted){statusPrompted=true;key=prompt('Chiave di accesso del dispositivo:')||'';if(key){try{sessionStorage.setItem('dgs_token',key)}catch(e){}r=await run()}}if(!r.ok)throw new Error(r.status===503?'Accesso web disabilitato: configura PV_WEB_TOKEN':'accesso non riuscito');show(await r.json());document.getElementById('line').className='sub'}catch(e){document.getElementById('line').textContent=e.message||'nessuna risposta dalla scheda...';document.getElementById('line').className='sub bad'}}
 poll();setInterval(poll,1500);
 </script></body></html>
 )HTMLPAGE";
