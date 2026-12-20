@@ -14,7 +14,7 @@
 
 namespace pvmf {
 
-struct Event { uint32_t t; uint8_t st, a, b, c; };         // t: tick durante la lettura, poi millisecondi. st: 0x8n, 0x9n, 0xBn (solo pedale), 0xEn; 0xFF = tempo (solo durante la lettura)
+struct Event { uint32_t t; uint8_t st, a, b, c; };         // t: tick durante la lettura, poi millisecondi. st: 0x8n, 0x9n, 0xBn (solo pedale), 0xEn; 0xFF = tempo, 0xFE = fine traccia (solo durante la lettura)
 
 struct Song {
   Event* ev = nullptr;
@@ -133,13 +133,14 @@ static ParseResult parse(const uint8_t* d, size_t len, Song& s, AllocFn allocFn,
   uint32_t count = 0, base = 0; char title[sizeof s.title] = "";
   auto eachTrack = [&](auto&& onEv) {
     const uint8_t* p = first; base = 0; bool nameFromFirst = false;
-    while (p + 8 <= end) {
+    while ((size_t)(end - p) >= 8) {
       uint32_t tl = be32(p + 4);
       const bool isTrack = !memcmp(p, "MTrk", 4);
       const uint8_t* body = p + 8;
       if (tl > (uint32_t)(end - body)) tl = (uint32_t)(end - body);
       if (isTrack) {
         const uint32_t last = walkTrack(body, body + tl, base, onEv, nameFromFirst ? nullptr : title, sizeof title);
+        onEv(last, (uint8_t)0xFE, (uint8_t)0, (uint8_t)0, (uint8_t)0);  // conserva anche le pause finali
         nameFromFirst = title[0] != 0;
         if (format == 2) base = last;                      // formato 2: le tracce sono brani uno dopo l'altro
       }
@@ -161,7 +162,7 @@ static ParseResult parse(const uint8_t* d, size_t len, Song& s, AllocFn allocFn,
   Event* other = sorted == ev ? tmp : ev;
   freeFn(other);
 
-  // terzo giro: da tick a millisecondi, togliendo gli eventi di tempo
+  // terzo giro: da tick a millisecondi, togliendo tempo e marcatori di fine traccia
   uint64_t us = 0, rem = 0, tempo = smpte ? 1000000u : 500000u; uint32_t lastTick = 0, out = 0; bool bpmSet = false;
   for (uint32_t i = 0; i < w; ++i) {
     const Event e = sorted[i];
@@ -176,9 +177,10 @@ static ParseResult parse(const uint8_t* d, size_t len, Song& s, AllocFn allocFn,
     }
     const uint64_t ms64 = us / 1000u;
     const uint32_t ms = ms64 > 0xFFFF0000u ? 0xFFFF0000u : (uint32_t)ms64;   // un file rovinato puo' dare tempi enormi: l'ordine non deve rompersi
+    if (ms > s.durMs) s.durMs = ms;
+    if (e.st == 0xFE) continue;
     if ((e.st & 0xF0) == 0x90) { ++s.notes; s.chanMask |= (uint16_t)(1u << (e.st & 0x0F)); }
     sorted[out] = e; sorted[out].t = ms; ++out;
-    if (ms > s.durMs) s.durMs = ms;
     if ((i & 0x3FFF) == 0x3FFF && pump) pump();
   }
   if (s.notes == 0) { freeFn(sorted); s = Song(); return PR_NO_NOTES; }
@@ -209,7 +211,7 @@ class Player {
   bool takeEnded() { const bool e = ended_; ended_ = false; return e; }
   int soundingNotes() const { int n = 0; for (int k = 0; k < 128; ++k) if (count_[k] || held_[k]) ++n; return n; }
 
-  void play(uint32_t now) { if (!song_.ev) return; if (idx_ >= song_.n) seek(0); playing_ = true; last_ = now; frac_ = 0; }
+  void play(uint32_t now) { if (!song_.ev) return; if (idx_ >= song_.n && pos_ >= song_.durMs) seek(0); playing_ = true; last_ = now; frac_ = 0; }
   void pause() { if (!playing_) return; playing_ = false; releaseAll(); drumsOff(); }
   void stop() { playing_ = false; releaseAll(); drumsOff(); pos_ = 0; idx_ = 0; frac_ = 0; ended_ = false; }
   void seek(uint32_t ms) {

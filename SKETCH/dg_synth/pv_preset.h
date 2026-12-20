@@ -220,7 +220,7 @@ struct AutoSaver {
     if (h != hash) { hash = h; changedAt = now; }
     return hash != savedHash && now - changedAt >= holdMs && idle;
   }
-  void saved() { savedHash = hash; }
+  void saved(bool success = true) { if (success) savedHash = hash; }  // una scrittura fallita resta da ritentare
 };
 
 }  // namespace pvp

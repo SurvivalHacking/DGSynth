@@ -1094,10 +1094,14 @@ static void controlTask(void*) {
         lastAuto = now;
         { static bool sysSave = false;                   // stile del VU meter o TOUCH KNOBS cambiati: come l'ultimo suono, si scrive in flash solo a uscita muta
           if (pvui::takeSysSave()) sysSave = true;
-          if (sysSave && synth.idle() && gSilentBlocks > 600) { meterStyleSave(pvui::meterStyle); touchKnobsSave(pvui::touchKnobs); languageSave(pvui::langIt); synthModelSave(pvui::synthModel); sysSave = false; } }
+          if (sysSave && synth.idle() && gSilentBlocks > 600) {
+            const bool meterOk = meterStyleSave(pvui::meterStyle), touchOk = touchKnobsSave(pvui::touchKnobs);
+            const bool langOk = languageSave(pvui::langIt), modelOk = synthModelSave(pvui::synthModel);
+            sysSave = !(meterOk && touchOk && langOk && modelOk);
+          } }
         { static bool drumSave = false;                  // DRUM STATION cambiata: anche lei si scrive solo a uscita muta (batteria ferma e code finite)
           if (pvdst::takeSave()) drumSave = true;
-          if (drumSave && !pvdst::running && synth.idle() && gSilentBlocks > 600) { drumStoreSave(&pvdst::st, sizeof pvdst::st); drumSave = false; } }
+          if (drumSave && !pvdst::running && synth.idle() && gSilentBlocks > 600) drumSave = !drumStoreSave(&pvdst::st, sizeof pvdst::st); }
         pvp::Preset cur;
         pvp::capture(synth, cur);
         // la scrittura in flash ferma per qualche decina di ms il codice che sta in flash: si fa solo dopo alcuni secondi di
@@ -1108,12 +1112,12 @@ static void controlTask(void*) {
 #if PV_SAVE_BLANK_BACKLIGHT
           pvd::backlightSet(false);                      // opzionale: spegne il pannello durante la scrittura (si vedrebbe uno sfarfallio)
 #endif
-          gStore.writeLast(cur, pvui::slot());
+          const bool savedOk = gStore.writeLast(cur, pvui::slot());
 #if PV_SAVE_BLANK_BACKLIGHT
           delay(40);
           pvd::backlightSet(true);
 #endif
-          gAuto.saved();
+          gAuto.saved(savedOk);
         }
       }
     }

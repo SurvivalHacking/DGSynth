@@ -1962,7 +1962,7 @@ static void wifiDrawRow(int r, bool pressed) {
   roundRect(rr.x, rr.y, rr.w, rr.h, 6, 0, pressed ? C_KEYDN : C_KNOB);
   roundRect(rr.x, rr.y, rr.w, rr.h, 6, 1.2f, pressed ? C_WHITE : C_KNOB2);
   const uint16_t fg = pressed ? C_BG : C_TEXT;
-  char nm[40]; snprintf(nm, sizeof nm, "%s", ssid); if ((int)strlen(nm) > 40) nm[40] = 0;
+  char nm[40]; snprintf(nm, sizeof nm, "%s", ssid);
   text(rr.x + 14, rr.y + (rr.h - pv_font_big.h) / 2, nm, pv_font_big, fg);
   const int bars = rssi > -55 ? 4 : (rssi > -67 ? 3 : (rssi > -78 ? 2 : 1));        // segnale a tacche
   const int bx = rr.x + rr.w - 150;
@@ -2485,7 +2485,7 @@ static void idAction(int b) {
   }
 }
 
-static void ctlSave() { menuUi.ctlSaveBad = !(menuHooks && menuHooks->saveCtl && menuHooks->saveCtl(ctlParam)); menuUi.ctlDirty = false; }
+static void ctlSave() { menuUi.ctlSaveBad = !(menuHooks && menuHooks->saveCtl && menuHooks->saveCtl(ctlParam)); menuUi.ctlDirty = menuUi.ctlSaveBad; }
 static void ctlSaveIfDirty() { if (menuUi.ctlDirty) ctlSave(); }                    // girando l'encoder si cambia in diretta; si salva quando si conferma o si esce
 static void ctlLeavePage() { ctlSaveIfDirty(); menuUi.ctlReg = false; menuUi.state = MN_MAIN; menuDraw(); }
 static void ctlAction(int code) {                                                    // codici: 300 + 3 * controller + (0 nome, 1 precedente, 2 successivo)
@@ -2527,7 +2527,7 @@ static void menuAction(int b, uint32_t nowMs) {
     case MB_WIFI: if (menuUi.armed >= 0) { const int o = menuUi.armed; menuUi.armed = -1; menuDrawBtn(o, false); } wifiOpen(); break;
     case MB_CTL:
       if (menuUi.armed >= 0) { const int o = menuUi.armed; menuUi.armed = -1; menuDrawBtn(o, false); }
-      menuUi.ctlSaveBad = false; menuUi.ctlSel = 0; menuUi.ctlReg = false; menuUi.ctlDirty = false; for (int k = 0; k < pvctl::N; ++k) { menuUi.ctlAct[k] = false; menuUi.ctlVal[k][0] = 0; }
+      menuUi.ctlSel = 0; menuUi.ctlReg = false; for (int k = 0; k < pvctl::N; ++k) { menuUi.ctlAct[k] = false; menuUi.ctlVal[k][0] = 0; }  // conserva eventuali salvataggi falliti, da ritentare
       menuUi.state = MN_CTL; menuDraw(); break;
     case MB_TOUCH:
       if (menuUi.armed >= 0) { const int o = menuUi.armed; menuUi.armed = -1; menuDrawBtn(o, false); }

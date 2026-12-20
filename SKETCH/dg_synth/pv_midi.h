@@ -110,6 +110,9 @@ class MidiParser {
 // Un pacchetto USB-MIDI (4 byte: intestazione con il tipo, poi fino a 3 byte di messaggio) -> byte al parser, compresi i SysEx
 static inline void feedUsbMidiPacket(MidiParser& m, uint8_t header, uint8_t b1, uint8_t b2, uint8_t b3) {
   switch (header & 0x0F) {
+    // Anche i system common devono arrivare al parser: cancellano il running status.
+    case 0x2: m.feed(b1); m.feed(b2); break;                          // MTC quarter frame / song select
+    case 0x3: m.feed(b1); m.feed(b2); m.feed(b3); break;              // song position pointer
     case 0x8: case 0x9: case 0xA: case 0xB: case 0xE: m.feed(b1); m.feed(b2); m.feed(b3); break;
     case 0xC: case 0xD: m.feed(b1); m.feed(b2); break;
     case 0xF: m.feed(b1); break;

@@ -92,7 +92,9 @@ static inline int jsonString(char* out, size_t n, const char* s) {
 
 // Scrive lo stato come oggetto JSON in out (n byte); restituisce la lunghezza (o -1 se non ci sta).
 static inline int formatStatus(char* out, size_t n, const NetStatus& s) {
-  char ip[48], host[48], pre[96], fw[48], ssid[96], res[24];
+  // Un carattere di controllo richiede fino a sei byte (\\u00XX), piu' virgolette e NUL.
+  char ip[6 * sizeof s.ip + 3], host[6 * sizeof s.host + 3], pre[6 * sizeof s.preset + 3];
+  char fw[6 * sizeof s.fw + 3], ssid[6 * sizeof s.ssid + 3], res[6 * sizeof s.result + 3];
   jsonString(res, sizeof res, s.result);
   jsonString(ssid, sizeof ssid, s.ssid);
   jsonString(ip, sizeof ip, s.ip); jsonString(host, sizeof host, s.host); jsonString(pre, sizeof pre, s.preset); jsonString(fw, sizeof fw, s.fw);
@@ -121,10 +123,13 @@ struct StateIn {
 // Scrive lo stato come oggetto JSON in out (n byte); restituisce la lunghezza (o -1 se non ci sta).
 static inline int formatState(char* out, size_t n, const StateIn& s) {
   size_t k = 0; auto room = [&]() -> size_t { return k < n ? n - k : 0; };
-  int w = snprintf(out, n, "{\"v\":["); if (w < 0) return -1; k += (size_t)w;
+  int w = snprintf(out, n, "{\"v\":["); if (w < 0 || (size_t)w >= n) return -1; k += (size_t)w;
   for (int i = 0; i < s.nv; ++i) { float x = s.v[i]; if (!(x == x)) x = 0.f; if (x < 0.f) x = 0.f; if (x > 1.f) x = 1.f; w = snprintf(out + k, room(), i ? ",%.4f" : "%.4f", (double)x); if (w < 0 || (size_t)w >= room()) return -1; k += (size_t)w; }
-  char nm[64], ip[48], host[48], fw[48];
-  jsonString(nm, sizeof nm, s.name ? s.name : ""); jsonString(ip, sizeof ip, s.ip); jsonString(host, sizeof host, s.host); jsonString(fw, sizeof fw, s.fw);
+  char nm[6 * 20 + 3], ip[6 * 20 + 3], host[6 * 24 + 3], fw[6 * 16 + 3];
+  if (jsonString(nm, sizeof nm, s.name ? s.name : "") >= (int)sizeof nm ||
+      jsonString(ip, sizeof ip, s.ip) >= (int)sizeof ip ||
+      jsonString(host, sizeof host, s.host) >= (int)sizeof host ||
+      jsonString(fw, sizeof fw, s.fw) >= (int)sizeof fw) return -1;
   w = snprintf(out + k, room(), "],\"run\":%d,\"step\":%d,\"slot\":%d,\"name\":%s,\"dirty\":%d,\"cpu\":%d,\"xr\":%d,\"vo\":%d,\"usb\":%d,\"rssi\":%d,\"up\":%u,\"heap\":%u,\"psram\":%u,\"ip\":%s,\"host\":%s,\"fw\":%s,\"id\":%d,\"model\":%d}",
                s.run ? 1 : 0, s.step, s.slot, nm, s.dirty ? 1 : 0, s.cpu, s.xr, s.vo, s.usb ? 1 : 0, s.rssi, (unsigned)s.up, (unsigned)s.heap, (unsigned)s.psram, ip, host, fw, s.id, s.model);
   if (w < 0 || (size_t)w >= room()) return -1;

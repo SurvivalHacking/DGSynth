@@ -1,0 +1,22 @@
+name: Bug fix checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native C++ regression checks
+        working-directory: SKETCH/dg_synth/tools
+        run: |
+          set -eu
+          mkdir -p .build
+          for test in midi_check regression_check save_check; do
+            g++ -std=c++17 -O0 -g -I.. "$test.cpp" -o ".build/$test"
+          done
+          .build/midi_check
+          .build/regression_check duration
+          .build/regression_check buffers
+          .build/regression_check escaping
+          .build/save_check
